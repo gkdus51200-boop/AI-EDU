@@ -25,10 +25,19 @@ from supabase import Client, create_client
 # ---------------------------------------------------------------------------
 # Paths & environment
 # ---------------------------------------------------------------------------
-REPO_ROOT = Path(__file__).resolve().parents[2]
+def _find_repo_root() -> Path:
+    """Find the project root without assuming a fixed deploy directory depth."""
+    app_dir = Path(__file__).resolve().parent
+    for candidate in (app_dir, *app_dir.parents):
+        if any((candidate / marker).exists() for marker in (".env", ".git", "logo.png")):
+            return candidate
+    return app_dir
+
+
+REPO_ROOT = _find_repo_root()
 ENV_PATH = REPO_ROOT / ".env"
 LOGO_PATH = REPO_ROOT / "logo.png"
-LOG_DIR = REPO_ROOT / "logs"
+LOG_DIR = Path(os.getenv("APP_LOG_DIR", tempfile.gettempdir())) / "multiusers_logs"
 
 load_dotenv(dotenv_path=ENV_PATH)
 
@@ -45,22 +54,25 @@ PASSWORD_ITERATIONS = 260_000
 # ---------------------------------------------------------------------------
 def _setup_logging() -> logging.Logger:
     """Configure quiet warning/error logging."""
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
-    log_path = LOG_DIR / f"multiusers_{datetime.now().strftime('%Y%m%d')}.log"
-
     root = logging.getLogger()
     root.handlers.clear()
     root.setLevel(logging.WARNING)
 
     fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-    fh = logging.FileHandler(log_path, encoding="utf-8")
-    fh.setLevel(logging.WARNING)
-    fh.setFormatter(fmt)
     ch = logging.StreamHandler()
     ch.setLevel(logging.WARNING)
     ch.setFormatter(fmt)
-    root.addHandler(fh)
     root.addHandler(ch)
+
+    try:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        log_path = LOG_DIR / f"multiusers_{datetime.now().strftime('%Y%m%d')}.log"
+        fh = logging.FileHandler(log_path, encoding="utf-8")
+        fh.setLevel(logging.WARNING)
+        fh.setFormatter(fmt)
+        root.addHandler(fh)
+    except OSError as exc:
+        root.warning("File logging disabled; log directory is not writable: %s", exc)
 
     for name in ("httpx", "httpcore", "urllib3", "openai", "langchain", "supabase"):
         logging.getLogger(name).setLevel(logging.WARNING)
